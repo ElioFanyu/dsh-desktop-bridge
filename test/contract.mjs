@@ -38,6 +38,16 @@ const check = (label, fn) => {
   console.log(`  ok  ${label}`)
 }
 
+// Core context members provided by cordis itself: never listed in `inject`, never
+// a service, and never something the harness proxy may reject.
+const CORE = new Set(['effect', 'on', 'off', 'emit', 'get', 'set', 'inject', 'logger', 'root', 'scope'])
+
+// Recorded before the module body runs: it files a boot report at load, and this
+// harness must see that line to tell "the bundle never ran" from "activation is
+// what went missing".
+const posted = []
+const bootReports = []
+
 // ---------------------------------------------------------------------------
 // Guard: the format check below must actually reject ESM. If this assertion
 // ever stops throwing, every later "ok" is meaningless.
@@ -77,8 +87,17 @@ sandbox.window = {
     },
   },
 }
-// A stub so the classic-script evaluation cannot touch the network or React.
-sandbox.fetch = () => Promise.resolve({ ok: true, status: 200 })
+// A stub so the classic-script evaluation cannot touch the network or React. It
+// separates the boot report from real events, so every later assertion keeps
+// counting what this file is about (events).
+sandbox.fetch = (url, init) => {
+  if (url === '/__dsh-desktop-bridge/diag') {
+    bootReports.push({ url, init })
+    return Promise.resolve({ ok: true, status: 202 })
+  }
+  posted.push({ url, init })
+  return Promise.resolve({ ok: true, status: 200 })
+}
 
 console.log(`\nbundle: ${clientPath}`)
 
@@ -118,8 +137,6 @@ check('exposes apply / inject', () => {
 // ---------------------------------------------------------------------------
 check('every ctx.<service> read is declared in inject', () => {
   const declared = new Set(mod.inject)
-  // Core context members provided by cordis itself, never listed in `inject`.
-  const CORE = new Set(['effect', 'on', 'off', 'emit', 'get', 'set', 'inject', 'logger', 'root', 'scope'])
   const seenNames = new Set()
   for (const m of source.matchAll(/\bctx\.([A-Za-z_$][\w$]*)/g)) seenNames.add(m[1])
   for (const m of source.matchAll(/\bctx\[['"]([\w$]+)['"]\]/g)) seenNames.add(m[1])
@@ -130,9 +147,7 @@ check('every ctx.<service> read is declared in inject', () => {
 // ---------------------------------------------------------------------------
 // 4. Behaviour — drive real transitions through a cordis-faithful ctx.
 // ---------------------------------------------------------------------------
-const posted = []
-
-function makeCtx({ withToken = true } = {}) {
+function makeCtx({ withToken = true, withServices = true } = {}) {
   const declared = new Set(mod.inject)
   let snapshot = new Map()
   const listeners = new Set()
@@ -167,6 +182,16 @@ function makeCtx({ withToken = true } = {}) {
 
   const target = {
     effect: (fn) => fn(),
+    /**
+     * The real client offers `ctx.get`, which answers by registered name and is
+     * therefore readable before any dependency exists — that is what the plugin
+     * uses to describe a half-starting page instead of throwing.
+     */
+    get(name) {
+      if (!withServices) return undefined
+      if (name === 'uiSession.sessionStatus') return services.uiSession?.sessionStatus
+      return services[name]
+    },
   }
 
   const ctx = new Proxy(target, {
@@ -174,6 +199,9 @@ function makeCtx({ withToken = true } = {}) {
       if (prop in t) return t[prop]
       if (prop === 'then') return undefined
       if (typeof prop !== 'string') return undefined
+      // cordis rejects *services* it was not asked to wait for; core members are
+      // simply absent when a host does not offer them.
+      if (CORE.has(prop)) return undefined
       if (!declared.has(prop)) {
         throw new Error(`cannot get property "${prop}" without inject`)
       }
@@ -194,20 +222,17 @@ function makeCtx({ withToken = true } = {}) {
   }
 }
 
-// The boot report is not an event: keep it out of `posted` so every existing
-// assertion still counts what this file is about (events), and record it
-// separately for the one check below.
-const bootReports = []
-sandbox.fetch = (url, init) => {
-  if (url === '/__dsh-desktop-bridge/diag') {
-    bootReports.push({ url, init })
-    return Promise.resolve({ ok: true, status: 202 })
-  }
-  posted.push({ url, init })
-  return Promise.resolve({ ok: true, status: 200 })
-}
-
 console.log('\nbehaviour')
+
+check('the module body reports its own execution before any activation', () => {
+  // Phase `module` from the bundle itself, phase `apply` from `apply()`. If only
+  // the first arrives, the file ran and the activation is what went missing —
+  // which is exactly the 0.3 failure this report was built for.
+  assert.equal(bootReports.length > 0, true, 'the module must report at load')
+  const body = JSON.parse(bootReports[0].init.body)
+  assert.equal(body.phase, 'module')
+  assert.equal(bootReports[0].url, '/__dsh-desktop-bridge/diag')
+})
 
 check('first sighting is silent (a page load must not replay history)', async () => {
   const { ctx, publish } = makeCtx()
@@ -216,12 +241,14 @@ check('first sighting is silent (a page load must not replay history)', async ()
   assert.equal(posted.length, 0, 'baseline snapshot must not notify')
 })
 
-check('a boot says what the page can see, once, without a token', () => {
+check('a boot says what the page can see, without a token', () => {
   // This line is what turns "no toasts" into a diagnosable state: a page that
   // boots without the token global looks exactly like a page with nothing to
   // report, unless it says so.
   assert.equal(bootReports.length > 0, true, 'apply must report its boot')
-  const { url, init } = bootReports[bootReports.length - 1]
+  const applies = bootReports.filter((r) => JSON.parse(r.init.body).phase === 'apply')
+  assert.equal(applies.length, 1, 'exactly one report per apply')
+  const { url, init } = applies[0]
   assert.equal(url, '/__dsh-desktop-bridge/diag')
   assert.equal(init.method, 'POST')
   assert.equal(init.headers.authorization, undefined, 'the report must not need the token it reports on')
@@ -231,6 +258,26 @@ check('a boot says what the page can see, once, without a token', () => {
   assert.equal(body.hasStatus, true)
   assert.equal(body.hasSessions, true)
   assert.equal(body.hasRemote, true)
+  const last = JSON.parse(bootReports[bootReports.length - 1].init.body)
+  assert.equal(last.phase, 'start', 'a resolvable page goes on to start once')
+})
+
+check('a page that sees none of its services still reports, and stays quiet', () => {
+  // The 0.3 failure mode: `apply` either never runs (a hard `inject` that is never
+  // satisfied) or runs and finds nothing. Either way the host sees silence, so the
+  // report is the only witness — it must survive a page that cannot see anything.
+  const before = posted.length
+  const { ctx, publish } = makeCtx({ withServices: false })
+  const disposer = mod.apply(ctx)
+  publish(new Map([['s1', { running: true, pendingInteraction: { kind: 'approval' }, completionUnread: false }]]))
+  assert.equal(posted.length, before, 'no services means no event, never a throw')
+  const { init } = bootReports[bootReports.length - 1]
+  const body = JSON.parse(init.body)
+  assert.equal(body.phase, 'start', 'the resolve pass still runs and reports')
+  assert.equal(body.hasStatus, false)
+  assert.equal(body.hasSessions, false)
+  assert.equal(body.hasRemote, false)
+  if (typeof disposer === 'function') disposer()
 })
 
 check('entering a pending interaction posts exactly one waiting event', () => {
