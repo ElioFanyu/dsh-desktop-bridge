@@ -144,6 +144,28 @@ check('every ctx.<service> read is declared in inject', () => {
   assert.deepEqual(missing, [], `undeclared service reads: ${missing.join(', ')}`)
 })
 
+check('package.json marks the client half as an immediate plugin package', () => {
+  // DSH 0.3 only mounts a client package as a plugin row when `immediately` is
+  // true; without it the bundle still loads and registers, `apply` never runs,
+  // and the page looks perfectly healthy. `dsh.client.inject` is a list of
+  // *package* ids to load first — not service names.
+  assert.equal(pkg.dsh?.client?.immediately, true, 'dsh.client.immediately must be true')
+  const packages = pkg.dsh?.client?.inject ?? []
+  assert.equal(packages.length > 0, true, 'dsh.client.inject must name the client packages to load first')
+  for (const name of packages) {
+    assert.equal(name.includes('/'), true, `dsh.client.inject entry ${name} looks like a service, not a package`)
+  }
+})
+
+check('the module declares the services it reads', () => {
+  // The page's facade builds the reachable service set from this list; an empty
+  // one makes every read undefined while `apply` still runs.
+  const declared = new Set(mod.inject)
+  for (const name of ['sessions', 'uiSession', 'remote']) {
+    assert.equal(declared.has(name), true, `exports.inject must list ${name}`)
+  }
+})
+
 // ---------------------------------------------------------------------------
 // 4. Behaviour — drive real transitions through a cordis-faithful ctx.
 // ---------------------------------------------------------------------------
@@ -205,7 +227,7 @@ function makeCtx({ withToken = true, withServices = true } = {}) {
       if (!declared.has(prop)) {
         throw new Error(`cannot get property "${prop}" without inject`)
       }
-      return services[prop]
+      return withServices ? services[prop] : undefined
     },
   })
 
