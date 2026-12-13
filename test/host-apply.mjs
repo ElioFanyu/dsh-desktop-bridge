@@ -92,8 +92,9 @@ check('declares the webServer service', () => {
 
 const dispose = apply(ctx)
 
-check('registers /ingest, /health and /probe, nothing else', () => {
+check('registers /ingest, /health, /probe and /diag, nothing else', () => {
   assert.deepEqual([...routes.keys()].sort(), [
+    '/__dsh-desktop-bridge/diag',
     '/__dsh-desktop-bridge/health',
     '/__dsh-desktop-bridge/ingest',
     '/__dsh-desktop-bridge/probe',
@@ -190,6 +191,27 @@ console.log('\nroutes')
   check('GET /health reports the kinds this host accepts', () => {
     const payload = JSON.parse(r.res.body)
     assert.deepEqual(payload.kinds, ['waiting', 'done', 'failed'])
+  })
+}
+
+// The page's boot report is the only witness to the failure it exists for — the
+// injected token never reaching the page — so it cannot itself require a token.
+{
+  const r = request({
+    headers: {},
+    body: { v: 1, hasToken: false, hasStatus: true, hasSessions: true, hasRemote: true },
+  })
+  const done = r.send()
+  routes.get('/__dsh-desktop-bridge/diag').handler(r.req, r.res)
+  await done
+  check('POST /diag answers 202 without a token', () => {
+    assert.equal(r.res.status, 202)
+    assert.equal(JSON.parse(r.res.body).ok, true)
+  })
+  const h = request({ method: 'GET' })
+  routes.get('/__dsh-desktop-bridge/health').handler(h.req, h.res)
+  check('the boot report lands in the health counters', () => {
+    assert.equal(JSON.parse(h.res.body).diags, 1)
   })
 }
 

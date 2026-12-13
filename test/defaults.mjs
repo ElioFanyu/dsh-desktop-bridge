@@ -7,7 +7,7 @@
  * feature look completely broken. Defaults are behaviour; they get a test.
  */
 
-import { DEFAULT_SETTINGS, HEALTH_PATH, INGEST_PATH, PROBE_PATH, TOKEN_GLOBAL } from '../lib/host/constants.js'
+import { DEFAULT_SETTINGS, DIAG_PATH, HEALTH_PATH, INGEST_PATH, PROBE_PATH, TOKEN_GLOBAL } from '../lib/host/constants.js'
 import { NOTIFY_KIND, NOTIFY_KINDS, PROTOCOL_VERSION, makeEvent, validateEvent } from '../lib/host/protocol.js'
 
 let failures = 0
@@ -31,6 +31,7 @@ console.log('\nroutes')
 check('ingest route is namespaced', INGEST_PATH.startsWith('/__dsh-desktop-bridge/'), INGEST_PATH)
 check('probe route is namespaced', PROBE_PATH.startsWith('/__dsh-desktop-bridge/'), PROBE_PATH)
 check('health route is namespaced', HEALTH_PATH.startsWith('/__dsh-desktop-bridge/'), HEALTH_PATH)
+check('diag route is namespaced', DIAG_PATH.startsWith('/__dsh-desktop-bridge/'), DIAG_PATH)
 check('token global is namespaced', TOKEN_GLOBAL === '__DSH_DESKTOP_BRIDGE__', TOKEN_GLOBAL)
 
 console.log('\nevent shape')

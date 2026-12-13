@@ -194,7 +194,15 @@ function makeCtx({ withToken = true } = {}) {
   }
 }
 
+// The boot report is not an event: keep it out of `posted` so every existing
+// assertion still counts what this file is about (events), and record it
+// separately for the one check below.
+const bootReports = []
 sandbox.fetch = (url, init) => {
+  if (url === '/__dsh-desktop-bridge/diag') {
+    bootReports.push({ url, init })
+    return Promise.resolve({ ok: true, status: 202 })
+  }
   posted.push({ url, init })
   return Promise.resolve({ ok: true, status: 200 })
 }
@@ -206,6 +214,23 @@ check('first sighting is silent (a page load must not replay history)', async ()
   mod.apply(ctx)
   publish(new Map([['s1', { running: true, pendingInteraction: { kind: 'approval' }, completionUnread: false }]]))
   assert.equal(posted.length, 0, 'baseline snapshot must not notify')
+})
+
+check('a boot says what the page can see, once, without a token', () => {
+  // This line is what turns "no toasts" into a diagnosable state: a page that
+  // boots without the token global looks exactly like a page with nothing to
+  // report, unless it says so.
+  assert.equal(bootReports.length > 0, true, 'apply must report its boot')
+  const { url, init } = bootReports[bootReports.length - 1]
+  assert.equal(url, '/__dsh-desktop-bridge/diag')
+  assert.equal(init.method, 'POST')
+  assert.equal(init.headers.authorization, undefined, 'the report must not need the token it reports on')
+  const body = JSON.parse(init.body)
+  assert.equal(body.v, 1)
+  assert.equal(body.hasToken, true, 'the harness injects a token, so the page should see one')
+  assert.equal(body.hasStatus, true)
+  assert.equal(body.hasSessions, true)
+  assert.equal(body.hasRemote, true)
 })
 
 check('entering a pending interaction posts exactly one waiting event', () => {

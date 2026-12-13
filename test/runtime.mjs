@@ -122,8 +122,9 @@ await check('declares only the webServer service', () => {
   assert.deepEqual(inject, ['webServer'])
 })
 
-await check('registers exactly the three bridge routes', () => {
+await check('registers exactly the four bridge routes', () => {
   assert.deepEqual([...root.webServer.routes.keys()].sort(), [
+    '/__dsh-desktop-bridge/diag',
     '/__dsh-desktop-bridge/health',
     '/__dsh-desktop-bridge/ingest',
     '/__dsh-desktop-bridge/probe',
