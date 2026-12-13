@@ -144,17 +144,12 @@ check('every ctx.<service> read is declared in inject', () => {
   assert.deepEqual(missing, [], `undeclared service reads: ${missing.join(', ')}`)
 })
 
-check('package.json marks the client half as an immediate plugin package', () => {
-  // DSH 0.3 only mounts a client package as a plugin row when `immediately` is
-  // true; without it the bundle still loads and registers, `apply` never runs,
-  // and the page looks perfectly healthy. `dsh.client.inject` is a list of
-  // *package* ids to load first — not service names.
-  assert.equal(pkg.dsh?.client?.immediately, true, 'dsh.client.immediately must be true')
-  const packages = pkg.dsh?.client?.inject ?? []
-  assert.equal(packages.length > 0, true, 'dsh.client.inject must name the client packages to load first')
-  for (const name of packages) {
-    assert.equal(name.includes('/'), true, `dsh.client.inject entry ${name} looks like a service, not a package`)
-  }
+check('the package declares no client half (the Host half owns the notifier)', () => {
+  // Retired on DSH 0.3: a third-party client package is only mounted when the
+  // page's graph says so, and every attempt to satisfy that produced a half that
+  // loaded and never activated — silence with no signal. The notifier now reads
+  // the Host events directly, so the page bundle is gone instead of dead weight.
+  assert.equal(pkg.dsh?.client, undefined, 'dsh.client must be absent so the page never loads this half')
 })
 
 check('the module declares the services it reads', () => {

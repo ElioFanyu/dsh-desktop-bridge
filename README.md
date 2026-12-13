@@ -4,6 +4,11 @@
 
 一个插件搞定，没有配套桌面程序、没有第二个端口、没有发现文件、没有要手动启动的东西。
 
+> **0.6.0 起（适配 DSH 0.3.0-rc.1）：通知改成宿主侧直接读事件，页面不再参与。**
+> 原来靠页面半边订阅 `uiSession.sessionStatus` 再 POST 给宿主；0.3 里第三方客户端包只有被页面启动图当成插件行挂载才会执行 `apply`，本插件试过 `dsh.client.immediately`、`dsh.client.inject`（那是**包**排序，不是服务名）、模块 `exports.inject` 三种组合，日志始终只到 `phase=module`——模块加载了，`apply` 从不执行，宿主侧一条请求都收不到。
+> 现在改为订阅宿主的 `session/event` 持久事件流（`turn/end` → 完成/失败，`approval/asked` → 等待批准），与 DSH 自己的 `sessionStatus` 服务读同一条流，因此**刷新页面不再是必须的**，`lib/client.js` 与 `lib/ingest.js` 的 HTTP 投递路径就此退役（文件保留，`dsh.client` 已移除，页面不会再加载它）。
+> 已知缺口：`ask_user_question` 那种「提问」等待不在 `session/event` 里（那是 agent 作用域的 waterfall 事件，profile 级监听收不到），所以目前只有**批准**与**完成/失败**三类会弹窗，提问等待还没接。
+
 ## 为什么是这三类时机
 
 DSH 页面里的确认面板只在你**正看着 DSH** 时才有用。真正会丢消息的情况是反过来的——你在别的窗口忙，会话卡在等你批准，或者已经跑完了、甚至已经报错了，而页面在后台。
