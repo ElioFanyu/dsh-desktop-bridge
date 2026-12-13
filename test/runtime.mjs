@@ -130,6 +130,16 @@ await check('registers exactly the three bridge routes', () => {
   ])
 })
 
+await check('every route declares anonymous auth', () => {
+  // DSH 0.3 made a named route require a live Peer unless it states otherwise, so
+  // an omitted `auth` turns `GET /health` into a 401 and puts the page's POST
+  // behind a cookie the plugin never asked for. The plugin's own bearer token is
+  // the gate; this pins the declaration that keeps it the only one.
+  for (const [path, route] of root.webServer.routes) {
+    assert.equal(route.auth, 'anonymous', `${path} must stay reachable without a Peer`)
+  }
+})
+
 await check('publishes the token row through the (table, peer) signature', () => {
   const table = root.webServer.collectIndexInjections({ id: 'peer-1' })
   const row = table.find((r) => r.kind === 'global')

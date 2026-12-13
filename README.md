@@ -16,7 +16,7 @@ DSH 页面里的确认面板只在你**正看着 DSH** 时才有用。真正会�
 
 ### 失败是怎么认出来的
 
-`uiSession.sessionStatus` 的快照只有 `{running, pendingInteraction, completionUnread}` 三个字段，**没有失败位**：干净跑完和报错停掉在它看来一模一样。所以失败信号来自客户端的另一条事件通道 `api-session/error`（宿主由 agent 循环的 `agent/error` 转发而来，每个真正失败的轮次一条，带错误文本）。
+`uiSession.sessionStatus` 的快照（0.3 之前）只有 `{running, pendingInteraction, completionUnread}` 三个字段，**没有可靠的失败位**：干净跑完和报错停掉在它看来一模一样。0.3 起多了个 `completionFailed`，但它的值是 `completionUnread && record.failed`——只有「不在主视图、且未读」的会话才为真，你正看着的那轮失败反而拿到 `false`，所以照样判不了成败。失败信号来自客户端的另一条事件通道 `api-session/error`（宿主由 agent 循环的 `agent/error` 转发而来，每个真正失败的轮次一条，带错误文本）。
 
 关键是它**只在真出错时发射**：用户自己按停止不会产生 `agent/error`（那条路径走 `aborted`），因此「你主动中断」不会被误报成失败。浏览器端收到错误就按会话记一笔，等随后的 `running → idle` 边沿到来时取用一次：
 
@@ -80,6 +80,8 @@ POST /__dsh-desktop-bridge/ingest
 | `POST /__dsh-desktop-bridge/ingest` | Bearer token | 浏览器端上报事件 |
 | `GET /__dsh-desktop-bridge/health` | 无 | 存活探测 + 各阶段计数 + 本进程接受的 kind，不泄露任何内容 |
 | `POST /__dsh-desktop-bridge/probe` | Bearer token | 仅在 `debug` 开启时：浏览器端把每次状态发布的内容记进日志 |
+
+三条路由都显式写 `auth: 'anonymous'`。DSH 0.3 起命名路由默认要求 Peer（`auth: 'required'`），不写就会把上面「无认证」那一格变成 401；认证只留 token 一道，理由见「兼容性」。
 
 "同源"不等于"可信"——本机任何进程都能连 127.0.0.1。所以宿主每个进程随机生成一个 token，用 `webserver/index-inject` 注入进 index.html，`/ingest` 要求它作 Bearer 凭证，随进程消亡。
 
@@ -192,15 +194,26 @@ globalThis.__DSH_DESKTOP_BRIDGE__ = {
 
 ## 兼容性
 
-插件只依赖五个宿主/客户端 API，全部按 **0.2.2-rc.5 的已装源码逐个核对**（不是照文档猜的），宿主半边另在真实 cordis 4.1 运行时上跑过一遍 apply → 注入 → dispose 全生命周期。行为契约由 `test/contract.mjs`（23 项）、`test/defaults.mjs`、`test/host-apply.mjs`（16 项）与 `test/runtime.mjs`（9 项，跑在真实 cordis 上）覆盖。
+插件只依赖五个宿主/客户端 API，全部按 **0.3.0-rc.1 的已装源码逐个核对**（不是照文档猜的），宿主半边另在真实 cordis 4.2.0 运行时上跑过一遍 apply → 注入 → dispose 全生命周期。行为契约由 `test/contract.mjs`（23 项）、`test/defaults.mjs`、`test/host-apply.mjs`（16 项）与 `test/runtime.mjs`（10 项，跑在真实 cordis 上）覆盖。
 
-| 依赖的 API | 用途 | 在 0.2.2-rc.5 上核对结果 |
+| 依赖的 API | 用途 | 在 0.3.0-rc.1 上核对结果 |
 |---|---|---|
-| `webServer.register({kind, path, handler})` | 注册三条路由 | 仍在，冲突时仍抛 `webserver: duplicate ${kind} route "<path>"`（本插件用 `kind:'exact'`），仍返回 disposer |
-| `webserver/index-inject` 事件 | 把 token 注入 index.html | 签名自 rc.1 起为 **`(table, peer)`**：`collectIndexInjections()` 里是 `this.ctx.emit("webserver/index-inject", table, peer)`。多出来的 `peer` 对本插件无意义（token 认证的是路由，不是 Peer），监听器只读第一个参数 |
-| `uiSession.sessionStatus` 快照 | 取 `running` / `pendingInteraction` / `completionUnread` 边沿 | 三个字段名与含义未变，`publishStatus()` 结构逐字一致；`pendingInteraction` 仍是带 `kind` 的类实例（`approval` / `plan-review` / `question`） |
-| `sessions.list` 的 `retainedBy.mainView` | 判断会话是否在主视图 | 仍在，`isMain()` 仍按 `retainedBy.mainView` 判定 |
-| `remote.$on("api-session/error", (sessionId, message)")` | 判定失败 | 仍在 `API_REMOTE_FORWARDED_EVENTS` 白名单里（`mode:'emit'`，`resources.session`），`$on` 签名未变（`message` 为 stringified error） |
+| `webServer.register({kind, path, handler, auth})` | 注册三条路由 | 仍在，冲突时仍抛 `webserver: duplicate ${kind} route "<path>"`（本插件用 `kind:'exact'`），仍返回 disposer。**新增 `auth`，默认 `required`**——三条路由因此改成显式 `auth:'anonymous'`，见下一节 |
+| `webserver/index-inject` 事件 | 把 token 注入 index.html | 签名仍是 **`(table, peer)`**：`collectIndexInjections()` 里是 `this.ctx.emit("webserver/index-inject", table, peer)`。行结构仍是 `{kind:'global', name, value}`（`injections.ts` 的 `IndexInjection`）。多出来的 `peer` 对本插件无意义（token 认证的是路由，不是 Peer），监听器只读第一个参数 |
+| `uiSession.sessionStatus` 快照 | 取 `running` / `pendingInteraction` / `completionUnread` 边沿 | 三个字段名与含义未变，`publishStatus()` 结构逐字一致；`pendingInteraction` 仍是带 `kind` 的类实例（`approval` / `plan-review` / `question`）。**新增 `completionFailed`**（`unread && record.failed`），插件不用它——该值只在 `completionUnread` 为真时才有，主视图里失败的一轮反而是 `false`，替代不了 `api-session/error` |
+| `sessions.list` 的 `retainedBy.mainView` | 判断会话是否在主视图 | 仍在，`isMain()` 仍按 `retainedBy.mainView` 判定（`client-ui-session` 与 `client-ui-session-status` 都在读同一形状） |
+| `remote.$on("api-session/error", (sessionId, message)")` | 判定失败 | 仍在 `API_REMOTE_FORWARDED_EVENTS` 白名单里（`mode:'emit'`，`resources.session`），`$on` 签名与参数顺序未变（`message` 为 stringified error） |
+
+### 0.3.0 上真正踩到的一处
+
+**命名路由开始要认证了，而且默认值就是「要」。** 0.2.2-rc.5 的 `WebRoute` 根本没有 `auth` 字段，`handle()` 拿到 handler 就直接 `await responder(req, res)`；0.3.0-rc.1 加了 `auth?: WebAuthenticationRule`，注释写明「Defaults to required」，并新增 `webserver/authorize`（bail）与 `webserver/request`（waterfall）两个事件做准入。插件原本三条路由都不写 `auth`，于是落到新默认值上：
+
+- `GET /__dsh-desktop-bridge/health` 从「curl 就能读」变成 `401`——README 里「升级后先跑 `/health` 看 `kinds`」这条唯一的排查入口直接失效；
+- `POST /ingest` 同样要 Peer，等于在插件自己的 Bearer token 之外，给「页面 → toast」这条链路又加了一道依赖浏览器凭证 cookie（`dsh-auth-<hash>`，`HttpOnly; SameSite=Strict`）的静默闸门。
+
+现在三条路由都显式写 `auth: 'anonymous'`，把认证重新收回插件自己那一处（进程内随机 token + Bearer 校验）。这不等于「放宽到不安全」：0.2 时这些路由本来就没有任何 HTTP 层认证，token 是唯一闸门；web 服务器又只绑具体回环地址（0.2.1-rc.3 起 `host` 拒绝通配地址）。
+
+实测（本机、0.3.0-rc.1 运行中）：改前 `GET /health` → `401`；只改 `package.json` 的版本声明时仍 `401`；补上 `auth:'anonymous'` 重新挂载后 → `200 {"ok":true,"protocol":1,"kinds":["waiting","done","failed"],…}`。把 bundle 关掉再打开，同一路由先 `404` 后 `200`，确认它确实由本插件注册、且改动确实生效。`test/runtime.mjs` 新增「every route declares anonymous auth」一项钉住这个声明。
 
 ### 0.2.2 上真正踩到的一处
 
@@ -229,9 +242,16 @@ disposers.push(() => bus.off?.('webserver/index-inject', listener))  // off 不�
 
 改成 `on()` 返回的 disposer 是**正确形式**而非「修了一个正在发生的 bug」：它显式、不依赖 fiber 生命周期、并且 `off` 链到 `undefined` 时不会伪装成功。`test/runtime.mjs` 把这条钉住了。
 
-**验证过的版本**：`@deepseek-ai/dsh` 0.2.2-rc.5（DeepSeek Harness 0.2.2-rc.5，Electron 44.7.0，cordis 4.1.0，Node 24.21.0）。
+**验证过的版本**：`@deepseek-ai/dsh` 0.3.0-rc.1（DeepSeek Harness 0.3.0-rc.1，cordis 4.2.0，测试用 Node 26.13.0）。
 
-0.2.2-rc.5 上除此之外的核对结论（均**不需要改代码**）：
+0.3.0-rc.1 上其余核对结论（均**不需要改代码**）：
+
+- `v0.2.3-alpha.1` ~ `v0.3.0-alpha.1` 五份升级指引里，命中本插件的只有 cordis 4.2 的两条事件语义改动：`ctx.emit()` 把各监听器的同步异常合并成 `AggregateError` 抛出（本插件监听器只往 table 里 push 一行，不抛）；活跃 dispatch 中已注销的监听器不再执行（插件本就用 `on()` 返回的 disposer 退订）。其余条目全落在 Host 侧投影 / Session 存储 / React 19 / DOM 槽位 / CUA / Forge 这些插件不碰的面上。
+- 客户端包发现规则未变：`client-modules` 仍读 `pkg.dsh.client`（要求 `platform === 'web'`）并要求 `exports["./client"]`，`window.__ModuleLoader__.load({ id, factory })` 信封也未变。
+
+### 上一轮（0.2.2-rc.5）的核对结论
+
+rc.2 → rc.5 之间那五个面**无需改代码**，rc.5 上的核对结论也仍然成立：
 
 - `webServer` 新增 `resource` 型路由与 `registerFallback({resource})`、`readResource()`、`serveResource()`；插件用的是 `handler` 型 `exact` 路由，语义与 disposer 都没变。
 - `client-modules` 新增包内 `./assets/*` 资源路由（`/plugins/<pkg>/assets/<path>`）与按 Loader entry 名的增量对账；插件只暴露一个 `client.js`，不受影响。
@@ -259,6 +279,7 @@ DSH 升级后如果通知失灵，先跑 `/health` 看 `kinds`；再对照上表
 2. `api-session/error` 改事件名或参数顺序 → 失败退回「一律报完成」
 3. **`?.` 吞掉不存在的方法。** `ctx.off?.()` 看着跑了，实际什么都没做；`ctx.logger.log` 被 `['info','log']` 的短路绕开，日志全进了没人在看的地方。手读源码很难发现，`test/runtime.mjs` 在真实 cordis 上跑 apply 就是为了让这类调用抛出来。
 4. **两半不同步。** 刷新页面就换了新的 `lib/client.js`，而 `lib/index.js` 要重启 DSH 才换——日志证据也来自重启之后（`ingest:` 从 0 条变 192 条）。
+5. **路由准入。** 0.3 起命名路由默认要求 Peer（`auth: 'required'`）：不写 `auth` 的路由对裸 `GET` 回 401，页面的 `POST` 也会被浏览器凭证 cookie 卡住。`/health` 突然 401 时，先看 `lib/index.js` 里三条路由的 `auth` 声明还在不在。
 
 ## 任务清单
 
@@ -278,6 +299,7 @@ DSH 升级后如果通知失灵，先跑 `/health` 看 `kinds`；再对照上表
 - [x] **适配 0.2.2-rc.1**：`ctx.logger.log` 不存在导致诊断行只进控制台、`notifier.log` 永远是空的（改为文件 + logger 双写，README 的排查表恢复有效）；`webserver/index-inject` 新签名 `(table, peer)` 已兼容。`ctx.off` 那条另见 rc.2 的更正——退订路径确实是死的，但没有造成泄漏
 - [x] **适配 0.2.2-rc.2**：五个 API 面逐字节 diff 确认未变。新增 `test/runtime.mjs`（9 项）——在**真实 cordis 4.1** 上跑 apply → 注入 → dispose，任何调用不存在的方法都会当场抛错。同时更正上一轮夸大的说法：`ctx.off?.()` 的退订路径确实是死的，但监听器**并没有**泄漏，cordis 在 `register()` 内部用 fiber effect 兜住了（实测 hook 数 `0 → 1 → 0`）
 - [x] **适配 0.2.2-rc.5**：五个 API 面按 rc.5 源码重新核对，全部未变，插件代码无需改动。核对基准是 npm 权威发布包（rc.2 与 rc.5 逐字节 cmp），并用 SHA256 反验本机 app.asar 提取物与 npm 包逐文件一致（10155 个文件全过），避免拿偏移量算错的提取结果当基准。`test/runtime.mjs` 在 rc.5 的 cordis 4.1 上 9 项全过；运行中实例 `/health` 正常（received/shown 各 15 次），`notifier.log` 里 `ingest:` 380 条、`dispatch:` 384 条
+- [x] **适配 0.3.0-rc.1**：五个 API 面按 rc.1 源码重新核对，四处未变；唯一实打实踩到的是**命名路由新增 `auth` 且默认 `required`**，`/health` 从 200 掉到 401、`/ingest` 也多了道浏览器 cookie 闸门。三条路由改为显式 `auth:'anonymous'`，认证仍只由插件自己的 token 承担。`test/runtime.mjs` 增至 10 项，在 rc.1 自带的 **cordis 4.2.0** 上全过；运行中实例 `/health` 恢复 200，`kinds` 照常返回三个 kind
 - [ ] **可选：点通知跳回对应会话**（当前只把 DSH 窗口拉到前台，不定位会话）
 - [ ] **可选：会话标题变化时更新去重键**（当前同秒同名事件会被去重）
 
@@ -299,6 +321,8 @@ node scripts/verify-profile.mjs  # profile 接线是否完好
 # 指向装好的 DSH 运行时（node_modules/@deepseek-ai/cordis 所在目录的上一级）
 DSH_CORDIS_ROOT=/path/to/workspace node test/runtime.mjs
 ```
+
+0.3 起 DSH 把 cordis 打进了 `app.asar`，普通 `node` 读不到 asar 里的路径，得先提取一份出来给 `DSH_CORDIS_ROOT` 指过去（用 Electron 自己的 node 跑 `fs.copyFileSync` 递归复制 `@deepseek-ai/cordis` 与它依赖的 `@deepseek-ai/cosmokit` 即可）。`scripts/verify-profile.mjs` 另需 `yaml`：profile 的 `node_modules` 里解析不到时，用 `NODE_PATH` 指向任意装过 yaml 的目录。
 
 找不到 cordis 时它会打印一行说明并以 0 退出——裸检出仍然能跑其余测试，但它**不算通过**，别把跳过当成绿灯。这个文件是唯一能抓住「调用了 cordis 没有的方法」的测试：mock 会配合插件返回任何东西，真实运行时不会。
 
