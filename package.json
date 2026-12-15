@@ -1,6 +1,6 @@
 {
   "name": "dsh-desktop-bridge",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Windows notifications for DSH: a bottom-right toast when a session needs your confirmation, finishes, or fails. One plugin, no companion process.",
   "type": "module",
   "main": "lib/index.js",
@@ -34,7 +34,8 @@
         "0.2.2-rc.1": "compatible",
         "0.2.2-rc.2": "compatible",
         "0.2.2-rc.5": "compatible",
-        "0.3.0-rc.1": "compatible"
+        "0.3.0-rc.1": "compatible",
+        "0.3.0-rc.2": "compatible"
       }
     },
     "bundle": {
