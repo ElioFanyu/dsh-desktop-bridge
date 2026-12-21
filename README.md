@@ -305,6 +305,8 @@ DSH 升级后如果通知失灵，先跑 `/health` 看 `kinds`；再对照上表
 - [x] **适配 0.2.2-rc.2**：五个 API 面逐字节 diff 确认未变。新增 `test/runtime.mjs`（9 项）——在**真实 cordis 4.1** 上跑 apply → 注入 → dispose，任何调用不存在的方法都会当场抛错。同时更正上一轮夸大的说法：`ctx.off?.()` 的退订路径确实是死的，但监听器**并没有**泄漏，cordis 在 `register()` 内部用 fiber effect 兜住了（实测 hook 数 `0 → 1 → 0`）
 - [x] **适配 0.2.2-rc.5**：五个 API 面按 rc.5 源码重新核对，全部未变，插件代码无需改动。核对基准是 npm 权威发布包（rc.2 与 rc.5 逐字节 cmp），并用 SHA256 反验本机 app.asar 提取物与 npm 包逐文件一致（10155 个文件全过），避免拿偏移量算错的提取结果当基准。`test/runtime.mjs` 在 rc.5 的 cordis 4.1 上 9 项全过；运行中实例 `/health` 正常（received/shown 各 15 次），`notifier.log` 里 `ingest:` 380 条、`dispatch:` 384 条
 - [x] **适配 0.3.0-rc.1**：五个 API 面按 rc.1 源码重新核对，四处未变；唯一实打实踩到的是**命名路由新增 `auth` 且默认 `required`**，`/health` 从 200 掉到 401、`/ingest` 也多了道浏览器 cookie 闸门。三条路由改为显式 `auth:'anonymous'`，认证仍只由插件自己的 token 承担。`test/runtime.mjs` 增至 10 项，在 rc.1 自带的 **cordis 4.2.0** 上全过；运行中实例 `/health` 恢复 200，`kinds` 照常返回三个 kind
+- [x] **适配 0.3.0-rc.2**：第三方客户端包在页面里不再执行 `apply`（启动图只挂载被认作插件行的包），通知改为宿主侧直接订阅 `session/event`（`turn/end` → 完成/失败，`approval/asked` → 等待批准），页面半边退役；标题改走 `session/title` 事件 + `ctx.sessionTitle.get(session)` 兜底
+- [x] **适配 0.3.0-rc.4**：运行中实例 `/health` 200，`session/event` 仍正常送达并真实弹窗（`toast: 任务已完成`），四条路由全部存活；`dshReleases` 补 `0.3.0-rc.4`
 - [ ] **可选：点通知跳回对应会话**（当前只把 DSH 窗口拉到前台，不定位会话）
 - [ ] **可选：会话标题变化时更新去重键**（当前同秒同名事件会被去重）
 
